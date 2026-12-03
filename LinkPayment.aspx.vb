@@ -1,4 +1,4 @@
-﻿Imports System.Data
+Imports System.Data
 Imports System.DateTime
 Imports System.Drawing
 Imports System.Globalization
@@ -45,6 +45,7 @@ Partial Class LinkPayment
        String.IsNullOrWhiteSpace(SelectionParts(1)) Then
             GridView2.DataSource = Nothing
             GridView2.DataBind()
+            ShowEmptyState()
             Exit Sub
         End If
 
@@ -101,8 +102,20 @@ Partial Class LinkPayment
 
         Dim DT As DataTable = GetDataTable(EBDB_CS, SQL)
 
-        GridView2.DataSource = GetSampleTransactions() 'DT.DefaultView
+        GridView2.DataSource = GetSampleTransactions() ' DT.DefaultView ' 
         GridView2.DataBind()
+        ShowEmptyState()
+    End Sub
+
+    ''' <summary>
+    ''' When GridView2 has no rows, hides everything (dropdown, checkbox, grid,
+    ''' buttons and their tables) and shows only the "Nothing to Report" box.
+    ''' Otherwise shows the normal content.
+    ''' </summary>
+    Private Sub ShowEmptyState()
+        Dim IsEmpty As Boolean = (GridView2.Rows.Count = 0)
+        pnlEmpty.Visible = IsEmpty
+        pnlContent.Visible = Not IsEmpty
     End Sub
 
 

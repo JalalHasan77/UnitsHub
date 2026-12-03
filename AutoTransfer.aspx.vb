@@ -1,4 +1,4 @@
-﻿Imports System.Data
+Imports System.Data
 Imports System.DateTime
 Imports System.Drawing
 Imports System.Globalization
@@ -325,12 +325,20 @@ Partial Class AutoTransfer
                         Continue For
                     End If
 
-                    ' Account exactly as stored in the plan (ACCOUNT_NUMBER) - nothing is
-                    ' substituted or calculated on it. Only an empty one is reported.
+                    ' Account as stored in the plan (ACCOUNT_NUMBER). A placeholder such as
+                    ' "200-xxxxx" (any x in it) means "this unit's customer account": it is
+                    ' replaced by the Pre Sales Account (UNITSHUB_CUSTOMERPROPERTIES.UNIT_ACCOUNT,
+                    ' loaded by LoadAccountInfo). Real account numbers are used unchanged.
                     Dim LineName As String = GetColumnValue(Detail, "ACCOUNT_DESCRIPTION", "TYPE", "TYPE_OF_ESCROW")
                     Dim Account As String = GetColumnValue(Detail, "ACCOUNT_NUMBER")
                     If Account = "" Then
                         AccountProblems.Add(LineName & ": no account number in the AutoTransfer plan")
+                    ElseIf IsPlaceholderAccount(Account) Then
+                        If lblPreSalesAccount.Text.Trim() <> "" Then
+                            Account = lblPreSalesAccount.Text.Trim()
+                        Else
+                            AccountProblems.Add(LineName & ": the unit has no linked account (Pre Sales Account) - link one in Reserve A Unit")
+                        End If
                     End If
 
                     Result.Rows.Add(
@@ -857,6 +865,14 @@ Partial Class AutoTransfer
         Return Digits
     End Function
 
+    ''' <summary>
+    ''' True for a plan account that stands for "the customer's account", e.g.
+    ''' "200-xxxxx": it contains an x (real account numbers are digits and a dash).
+    ''' </summary>
+    Private Function IsPlaceholderAccount(Account As String) As Boolean
+        Return If(Account, "").IndexOf("x"c.ToString(), StringComparison.OrdinalIgnoreCase) >= 0
+    End Function
+
     ''' <summary>First of the given columns that exists in the row, as text ("" if none).</summary>
     Private Function GetColumnValue(Row As DataRow, ParamArray Columns() As String) As String
         For Each Column As String In Columns
@@ -891,6 +907,8 @@ Partial Class AutoTransfer
             Dim Acc As String = GetCellText(r, 0)
             If Acc = "" Then
                 Bad.Add("line " & LineNo & " (no account)")
+            ElseIf IsPlaceholderAccount(Acc) Then
+                Bad.Add("line " & LineNo & " (" & Acc & " - no linked account)")
             End If
         Next
 
@@ -1109,7 +1127,12 @@ Partial Class AutoTransfer
             Dim Typ As String = GetCellText(r, 1)   ' Type
             Dim Tra As String = GetCellText(r, 2)   ' Transaction
 
-            If Acc.StartsWith("200-", StringComparison.Ordinal) AndAlso
+            ' "200-" as before, or the Pre Sales Account that replaced a 200-xxxxx placeholder
+            Dim IsCustomerAccount As Boolean =
+                Acc.StartsWith("200-", StringComparison.Ordinal) OrElse
+                (lblPreSalesAccount.Text.Trim() <> "" AndAlso Acc = lblPreSalesAccount.Text.Trim())
+
+            If IsCustomerAccount AndAlso
                String.Equals(Typ, "Customer", StringComparison.OrdinalIgnoreCase) AndAlso
                String.Equals(Tra, "D", StringComparison.OrdinalIgnoreCase) Then
                 Return r

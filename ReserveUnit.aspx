@@ -1,4 +1,4 @@
-﻿<%@ Page Language="VB" AutoEventWireup="false" CodeFile="ReserveUnit.aspx.vb" Inherits="ReserveUnit" MaintainScrollPositionOnPostback="true" EnableEventValidation="false" %>
+<%@ Page Language="VB" AutoEventWireup="false" CodeFile="ReserveUnit.aspx.vb" Inherits="ReserveUnit" MaintainScrollPositionOnPostback="true" EnableEventValidation="false" %>
 
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head runat="server">
@@ -318,6 +318,17 @@ html, body, form {
             outline: none;
         }
 
+        /* "Forget / Delete" in front of each payment */
+        .grid-link.delete-link {
+            color: #b91c1c;
+            white-space: nowrap;
+        }
+
+        .grid-link.delete-link:hover,
+        .grid-link.delete-link:focus-visible {
+            color: #ef4444;
+        }
+
         .grid-wrap {
             overflow-x: auto;
             border: 1.5px solid var(--border);
@@ -457,7 +468,9 @@ html, body, form {
 
                 <h1 class="page-title">Reserve A Unit</h1>
 
-                <div class="customer-actions">
+                <%-- Hidden IDs: kept on the page (display:none, not Visible="False") so the
+                     code-behind can still read and write them across postbacks --%>
+                <div class="customer-actions" style="display: none;">
                     <asp:Label ID="lblCID" runat="server" Text=""></asp:Label>
                     <asp:Label ID="lblPID" runat="server" Text=""></asp:Label>
                     <asp:Label ID="lblPRJID" runat="server" Text=""></asp:Label>
@@ -555,6 +568,18 @@ html, body, form {
                                 EmptyDataText="No payments found."
                                 EmptyDataRowStyle-CssClass="empty">
                                 <Columns>
+                                    <%-- Forget / Delete: CommandArgument (the PAYMENT_ID) and the
+                                         confirm prompt are set in gvPayments_RowDataBound --%>
+                                    <asp:TemplateField>
+                                        <ItemTemplate>
+                                            <asp:LinkButton ID="lnkForgetPayment"
+                                                runat="server"
+                                                CssClass="grid-link delete-link"
+                                                CommandName="ForgetPayment"
+                                                CausesValidation="False"
+                                                ToolTip="Forget / delete this payment">Forget / Delete</asp:LinkButton>
+                                        </ItemTemplate>
+                                    </asp:TemplateField>
                                     <asp:BoundField DataField="SEQ" HeaderText="Seq" />
                                     <asp:BoundField DataField="DESCRIPTION" HeaderText="Description" />
                                     <asp:BoundField DataField="AMOUNT" HeaderText="Amount"

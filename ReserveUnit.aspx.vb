@@ -1,4 +1,4 @@
-﻿Imports System.Data
+Imports System.Data
 Imports System.DateTime
 Imports System.Drawing
 Imports System.Globalization
@@ -35,6 +35,7 @@ Partial Class ReserveUnit
             ViewState("OriginalCID") = lblCID.Text
             ViewState("PaymentAssigned") = False
             ViewState("LinkedPaymentNums") = New List(Of String)
+            ViewState("ForgottenPaymentNums") = New List(Of String)
             BindPayments()
         End If
 
@@ -114,14 +115,18 @@ Partial Class ReserveUnit
         btnSave.Enabled = HasCustomer
         btnCancel.Enabled = HasCustomer
 
+        ' Accounts of the SELECTED customer (was a hard-coded CPR '770502083', so every
+        ' customer was shown that one person's accounts).
+        Dim CustomerCPR As String = GetSelectedCustomerCPR().Replace("'", "''")
+
         Dim AccountListParameters As New clsListProperties
         With AccountListParameters
             .ItemsSQL = "Select T3.BRCH_CODE ||'-'|| T3.CACC_NUM  as ID, '' as PropertyRef,T3.CUST_ID from bbsd_physical_persons@ICBS T1 " &
                 " Left Join bbsd_cust_members@ICBS T2 on T1.PHPR_ID=T2.CUSM_ID " &
-                " Left Join BBSD_CUST_ACCOUNTS@ICBS T3 on T2.CUST_ID=T3.CUST_ID WHERE PHPR_NATIONAL_NBR='770502083'" &
+                " Left Join BBSD_CUST_ACCOUNTS@ICBS T3 on T2.CUST_ID=T3.CUST_ID WHERE PHPR_NATIONAL_NBR='" & CustomerCPR & "'" &
                                  "  and T3.actp_type || T3.BRCH_CODE in (Select AccountType || Branch  from UNITSHUB_AccountBranchProjects)"
             .CheckedItemsSQL = ""
-            .FormTitle = "Select Customer"
+            .FormTitle = "Select Account"
             .ColumnHideAndShow = "NNN"
             .EditableColumns = "NNN"
             .ColumnsWidth = New Double() {3, 1}
@@ -143,6 +148,19 @@ Partial Class ReserveUnit
 
 
     End Sub
+    ''' <summary>
+    ''' CPR of the selected customer: the CPR box if it's filled, otherwise looked up from
+    ''' UNITSHUB_CONTACTS by lblCID (the boxes stay empty when the form opens - see
+    ''' LoadCustomerFromProperties). "" when no customer is selected.
+    ''' </summary>
+    Private Function GetSelectedCustomerCPR() As String
+        Dim Cpr As String = txtCustomerCPR.Text.Trim()
+        If Cpr <> "" OrElse String.IsNullOrWhiteSpace(lblCID.Text) Then Return Cpr
+
+        Return Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
+            "SELECT NATIONALID FROM UNITSHUB_CONTACTS WHERE ID = '" & lblCID.Text.Trim().Replace("'", "''") & "'")).Trim()
+    End Function
+
     Private LinkPaymentPopupRegistered As Boolean = False
 
     ''' <summary>
@@ -160,7 +178,7 @@ Partial Class ReserveUnit
                                       1100,
                                       900,
                                       PopupPlacement.Center,
-                                      "Select Adj",
+                                      "Link Payment",
                                       VendorPopupHelper.PopupDisplayMode.Standard,
                                       "SelectedPayment")
     End Sub
@@ -211,7 +229,9 @@ Partial Class ReserveUnit
         Dim CustomerAssigned As Boolean = Not String.IsNullOrWhiteSpace(lblCID.Text) AndAlso
                                           lblCID.Text <> Convert.ToString(ViewState("OriginalCID"))
         Dim PaymentAssigned As Boolean = (ViewState("PaymentAssigned") IsNot Nothing AndAlso CBool(ViewState("PaymentAssigned")))
-        SelectedCustomer.Add("InsertHistory", If(CustomerAssigned OrElse PaymentAssigned, "True", "False"))
+        Dim ForgottenNums As List(Of String) = TryCast(ViewState("ForgottenPaymentNums"), List(Of String))
+        Dim PaymentForgotten As Boolean = (ForgottenNums IsNot Nothing AndAlso ForgottenNums.Count > 0)
+        SelectedCustomer.Add("InsertHistory", If(CustomerAssigned OrElse PaymentAssigned OrElse PaymentForgotten, "True", "False"))
 
         ' Summary of what was assigned during this visit; MainPage saves it into
         ' UNITSHUB_UNITSHISTORY.SUMMARY
@@ -225,7 +245,21 @@ Partial Class ReserveUnit
                 Summary.Add("Payment No. " & PaymentNum & " is assigned.")
             Next
         End If
+        If PaymentForgotten Then
+            For Each PaymentNum As String In ForgottenNums
+                Summary.Add("Payment No. " & PaymentNum & " is removed.")
+            Next
+        End If
         SelectedCustomer.Add("Summary", Summary)
+
+        ' Keep the linked account in UNITSHUB_CUSTOMERPROPERTIES.UNIT_ACCOUNT, where
+        ' AutoTransfer reads it as the Pre Sales Account (see SaveUnitAccount)
+        Try
+            SaveUnitAccount()
+        Catch ex As Exception
+            ShowPaymentMessage("The account could not be saved: " & ex.Message)
+            Exit Sub
+        End Try
 
         Dim SelectedItems As New List(Of Dictionary(Of String, Object))
         SelectedItems.Add(SelectedCustomer)
@@ -239,6 +273,24 @@ Partial Class ReserveUnit
                                     skipPostBack:=False)
 
     End Sub
+    ''' <summary>
+    ''' Writes txtAccount into UNITSHUB_CUSTOMERPROPERTIES.UNIT_ACCOUNT of this unit +
+    ''' customer's row (NODE_ID + CONTACT_ID), so AutoTransfer shows it as the Pre Sales
+    ''' Account. Only UPDATEs an existing row: a brand-new customer's row is created by
+    ''' MainPage from the "ACCOUNT" value returned on Save. Does nothing when no
+    ''' account is linked, so an existing account is never blanked.
+    ''' </summary>
+    Private Sub SaveUnitAccount()
+        Dim Account As String = txtAccount.Text.Trim()
+        If Account = "" OrElse String.IsNullOrWhiteSpace(lblPID.Text) OrElse String.IsNullOrWhiteSpace(lblCID.Text) Then Exit Sub
+
+        DB.ExecuteNonQuery(EBDB_CS,
+            "UPDATE UNITSHUB_CUSTOMERPROPERTIES " &
+            "SET UNIT_ACCOUNT = '" & Account.Replace("'", "''") & "' " &
+            "WHERE NODE_ID = '" & lblPID.Text.Trim().Replace("'", "''") & "' " &
+            "AND CONTACT_ID = '" & lblCID.Text.Trim().Replace("'", "''") & "'")
+    End Sub
+
     ''' <summary>
     ''' True when every required payment line for this action's payment plan is linked:
     ''' each UNITSHUB_ACT_PAY_PLN_DETAILS row for this PROJECT_ID / STATUS_ID /
@@ -406,6 +458,64 @@ Partial Class ReserveUnit
         If Nums Is Nothing Then Nums = New List(Of String)
         Nums.Add(NewPaymentId)
         ViewState("LinkedPaymentNums") = Nums
+
+        BindPayments()
+    End Sub
+
+    ''' <summary>
+    ''' Puts the row's PAYMENT_ID on its "Forget / Delete" link and adds a confirm prompt.
+    ''' </summary>
+    Protected Sub gvPayments_RowDataBound(sender As Object, e As GridViewRowEventArgs) Handles gvPayments.RowDataBound
+        If e.Row.RowType <> DataControlRowType.DataRow Then Exit Sub
+
+        Dim Lnk As LinkButton = TryCast(e.Row.FindControl("lnkForgetPayment"), LinkButton)
+        If Lnk Is Nothing Then Exit Sub
+
+        Dim PaymentId As String = Convert.ToString(DataBinder.Eval(e.Row.DataItem, "PAYMENT_ID")).Trim()
+        Dim Seq As String = Convert.ToString(DataBinder.Eval(e.Row.DataItem, "SEQ")).Trim()
+
+        Lnk.CommandArgument = PaymentId
+        Lnk.OnClientClick = "return confirm('Delete payment Seq " & Seq.Replace("'", "") & " from this unit?');"
+    End Sub
+
+    ''' <summary>
+    ''' "Forget / Delete": takes the payment off this unit by setting its
+    ''' UNITSHUB_PAYMENTS row to ACTIVE = 'N' (every query on this form, LinkPayment's
+    ''' next-SEQ logic and AutoTransfer's Paid Amount only use ACTIVE = 'Y' rows, so to
+    ''' them it is gone; the row stays so history entries that name its PAYMENT_ID still
+    ''' resolve). Limited to this unit + customer.
+    ''' </summary>
+    Protected Sub gvPayments_RowCommand(sender As Object, e As GridViewCommandEventArgs) Handles gvPayments.RowCommand
+        If e.CommandName <> "ForgetPayment" Then Exit Sub
+        lblPaymentMessage.Text = ""
+
+        Dim PaymentId As String = Convert.ToString(e.CommandArgument).Trim()
+        If PaymentId = "" Then Exit Sub
+
+        Try
+            DB.ExecuteNonQuery(EBDB_CS,
+                "UPDATE UNITSHUB_PAYMENTS SET ACTIVE = 'N' " &
+                "WHERE PAYMENT_ID = '" & PaymentId.Replace("'", "''") & "' " &
+                "AND NODE_ID = '" & lblPID.Text.Trim().Replace("'", "''") & "' " &
+                "AND CONTACT_ID = '" & lblCID.Text.Trim().Replace("'", "''") & "' " &
+                "AND ACTIVE = 'Y'")
+        Catch ex As Exception
+            ShowPaymentMessage("The payment could not be deleted: " & ex.Message)
+            Exit Sub
+        End Try
+
+        ' A payment linked and then deleted in the same visit cancels out; otherwise
+        ' remember it for the history Summary on Save
+        Dim Linked As List(Of String) = TryCast(ViewState("LinkedPaymentNums"), List(Of String))
+        If Linked IsNot Nothing AndAlso Linked.Remove(PaymentId) Then
+            ViewState("LinkedPaymentNums") = Linked
+            ViewState("PaymentAssigned") = (Linked.Count > 0)
+        Else
+            Dim Forgotten As List(Of String) = TryCast(ViewState("ForgottenPaymentNums"), List(Of String))
+            If Forgotten Is Nothing Then Forgotten = New List(Of String)
+            If Not Forgotten.Contains(PaymentId) Then Forgotten.Add(PaymentId)
+            ViewState("ForgottenPaymentNums") = Forgotten
+        End If
 
         BindPayments()
     End Sub
@@ -582,15 +692,8 @@ Partial Class ReserveUnit
     End Function
     ''' <summary>
     ''' Looks for this unit (lblPID.Text) in UNITSHUB_CUSTOMERPROPERTIES. If a row is
-    ''' found, its CONTACT_ID becomes lblCID.Text and the customer's name and CPR are
-    ''' loaded from UNITSHUB_CONTACTS. If the unit has more than one customer row, the
-    ''' most recently created one (highest CREATED_AT) is used.
-    ''' Returns True when a customer was loaded.
-    ''' </summary>
-    ''' <summary>
-    ''' Looks for this unit (lblPID.Text) in UNITSHUB_CUSTOMERPROPERTIES. If a row is
-    ''' found, its CONTACT_ID becomes lblCID.Text, the customer's name and CPR are
-    ''' loaded from UNITSHUB_CONTACTS, and UNIT_ACCOUNT / COMMENTS from that same
+    ''' found, its CONTACT_ID becomes lblCID.Text (the name and CPR boxes are NOT
+    ''' filled in), and UNIT_ACCOUNT / COMMENTS from that same
     ''' UNITSHUB_CUSTOMERPROPERTIES row populate txtAccount / txtComments. If the unit
     ''' has more than one customer row, the most recently created one (highest
     ''' CREATED_AT) is used.
@@ -618,12 +721,9 @@ Partial Class ReserveUnit
         txtAccount.Text = Convert.ToString(PropertiesDT.Rows(0)("UNIT_ACCOUNT"))
         txtComments.Text = Convert.ToString(PropertiesDT.Rows(0)("COMMENTS"))
 
-        Dim ContactDT As DataTable = GetDataTable(EBDB,
-            "SELECT NAME, NATIONALID FROM UNITSHUB_CONTACTS WHERE ID = '" & ContactId.Replace("'", "''") & "'")
-        If ContactDT IsNot Nothing AndAlso ContactDT.Rows.Count > 0 Then
-            txtCustomerName.Text = Convert.ToString(ContactDT.Rows(0)("NAME"))
-            txtCustomerCPR.Text = Convert.ToString(ContactDT.Rows(0)("NATIONALID"))
-        End If
+        ' Customer name / CPR are deliberately NOT loaded when the form opens:
+        ' txtCustomerName / txtCustomerCPR stay empty until a customer is picked
+        ' with "Customer / CPR:" or "Add New Customer".
 
         Return True
     End Function

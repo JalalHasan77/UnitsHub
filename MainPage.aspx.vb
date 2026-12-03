@@ -2422,15 +2422,6 @@ Partial Class MainPage
     ''' </summary>
     Protected Sub LinkButton3_Command(sender As Object, e As EventArgs)
 
-        Dim returnValue As Object = VendorPopupHelper.GetPopupReturnValue(Me, ConfirmationPopupReturnKey)
-        If returnValue Is Nothing Then
-            loadData()
-            Exit Sub
-        End If
-
-        ' TryCast: Cancel/Close return False instead of a list, and CType would throw on that
-        Dim Row As List(Of Dictionary(Of String, Object)) = TryCast(returnValue, List(Of Dictionary(Of String, Object)))
-
         Dim L As LinkButton
         L = CType(sender, LinkButton)
 
@@ -2444,7 +2435,32 @@ Partial Class MainPage
         ' The action is identified by its ID alone (it may be placed in many statuses)
         DT = GetDataTable(EBDB_CS, "Select * from UNITSHUB_ACTIONS where PROJECT_ID= '" & If(ProjectId, "").Replace("'", "''") & "' and ACTION_ID = '" & If(ActionId, "").Replace("'", "''") & "'")
 
-        If DT.Rows.Count = 0 Then Exit Sub
+        If DT.Rows.Count = 0 Then
+            loadData()
+            Exit Sub
+        End If
+
+        ' Does this action open a popup first? Same test GridView4_RowDataBound uses to
+        ' attach one: a confirmation text (ConfirmBox), or Open A Dialogue with a page.
+        '   - Popup action: this postback comes from the popup closing - run only when it
+        '     returned something (Nothing = never answered, False = Cancel / [x]).
+        '   - No popup (e.g. "Revert To Vacant"): the click itself is the go-ahead.
+        '     Before, every action waited for a popup answer, so these never ran.
+        Dim HasConfirmation As Boolean = Convert.ToString(DT.Rows(0)("CONFIRMATION_TEXT")).Trim() <> ""
+        Dim HasDialogue As Boolean = Convert.ToString(DT.Rows(0)("NEED_DIALOGUE")).Trim() = "1" AndAlso
+                                     Convert.ToString(DT.Rows(0)("DIALOGUE_TEXT")).Trim() <> ""
+
+        Dim returnValue As Object = Nothing
+        If HasConfirmation OrElse HasDialogue Then
+            returnValue = VendorPopupHelper.GetPopupReturnValue(Me, ConfirmationPopupReturnKey)
+            If returnValue Is Nothing OrElse (TypeOf returnValue Is Boolean AndAlso Not CBool(returnValue)) Then
+                loadData()
+                Exit Sub
+            End If
+        End If
+
+        ' TryCast: ConfirmBox returns True (not a list), and a page without a popup returns nothing
+        Dim Row As List(Of Dictionary(Of String, Object)) = TryCast(returnValue, List(Of Dictionary(Of String, Object)))
         Dim ContactId As String = ""
         Dim Comments As String = ""
         Dim ACCOUNT As String = ""

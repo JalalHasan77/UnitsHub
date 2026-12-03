@@ -1,10 +1,10 @@
-﻿<%@ Page Language="VB" AutoEventWireup="false" CodeFile="LinkPayment.aspx.vb" Inherits="LinkPayment"   MaintainScrollPositionOnPostback="true" EnableEventValidation = false  %>
+<%@ Page Language="VB" AutoEventWireup="false" CodeFile="LinkPayment.aspx.vb" Inherits="LinkPayment"   MaintainScrollPositionOnPostback="true" EnableEventValidation = false  %>
 
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head runat="server">
     <link rel="stylesheet" href="styles.css" />
 
-    <title></title>
+    <title>Link Payment</title>
     <style type="text/css">
 
         .bigCheckbox{
@@ -316,6 +316,22 @@
 
         .msg-success:empty { display: none; }
 
+        /* "Nothing to Report" box - the only thing shown when there are no transactions */
+        .empty-wrap {
+            padding: 10px;
+        }
+
+        .empty-grid-box {
+            padding: 40px 16px;
+            background-color: #ffffff;
+            border: 1px solid #000000;
+            text-align: center;
+            font-family: Arial, 'Segoe UI', sans-serif;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--ink);
+        }
+
         @media (max-width: 560px) {
             .form-label { width: 100%; padding-top: 0; }
             .form-row { flex-direction: column; }
@@ -469,9 +485,15 @@
     </script>
 </head>
 <body>
-    <div class="top-strip">Design Action</div>
+    <div class="top-strip">Link Payment</div>
     <form id="form1" runat="server">
-        
+
+        <%-- Shown INSTEAD of everything else when there are no transactions (see ShowEmptyState) --%>
+        <asp:Panel ID="pnlEmpty" runat="server" Visible="False" CssClass="empty-wrap">
+            <div class="empty-grid-box">Nothing to Report</div>
+        </asp:Panel>
+
+        <asp:Panel ID="pnlContent" runat="server">
         <table class="MainContainer"  cellpadding="0px" cellspacing="0px" >
             <tr>
                 <td>
@@ -486,7 +508,7 @@
                                                 <asp:DropDownList ID="DropDownList1" runat="server" CssClass="styled-dropdown" Font-Names="Arial" AutoPostBack="True" AppendDataBoundItems="True">
                                                 </asp:DropDownList>
                                                 <asp:CheckBox ID="chkShowUnlinkedOnly" runat="server" AutoPostBack="True" Checked="False" Font-Names="Arial" Text="Show only Unlinked" />
-                                                <asp:Label ID="lblPROJID" runat="server"></asp:Label>
+                                                <asp:Label ID="lblPROJID" runat="server" Visible="False"></asp:Label>
                                         </div>
                                      </td>
                                                 <td style="width: 100%; border-bottom-style: solid; border-bottom-width: 0px; border-bottom-color: transparent; background-color:transparent">
@@ -559,7 +581,8 @@
                 </td>
             </tr>
         </table>
-        
+        </asp:Panel>
+
     </form>
 </body>
 </html>
