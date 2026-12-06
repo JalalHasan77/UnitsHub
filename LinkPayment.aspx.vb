@@ -61,10 +61,15 @@ Partial Class LinkPayment
         ' Adds NAME/NATIONALID to one branch of the union, by joining the transaction
         ' (identified by TRSH_NUM, from either the live or the history table's alias)
         ' back to the payment it was linked to and that payment's customer.
+        '   - UNITSHUB_PAYMENTS keeps the customer in CONTACT_ID (it has no CUSTOMER_ID)
+        '   - only ACTIVE links count: a payment removed with Forget / Delete, or cleared
+        '     by a new reservation, no longer ties the transaction to anyone
+        '   - TRSH_NUM is compared as text: TRANSACTIONID is a text column, and letting
+        '     Oracle turn it into a number fails on any non-numeric value
         Dim CustomerJoinSql As Func(Of String, String) =
         Function(TransNumColumn As String) As String
-            Return " Left Join UNITSHUB_PAYMENTS PMT on PMT.TRANSACTIONID = " & TransNumColumn & vbCrLf &
-                   " Left Join UNITSHUB_CONTACTS CTC on CTC.ID = PMT.CUSTOMER_ID "
+            Return " Left Join UNITSHUB_PAYMENTS PMT on TRIM(PMT.TRANSACTIONID) = TO_CHAR(" & TransNumColumn & ") AND PMT.ACTIVE = 'Y'" & vbCrLf &
+                   " Left Join UNITSHUB_CONTACTS CTC on CTC.ID = PMT.CONTACT_ID "
         End Function
 
         ' Live transactions (BBSD_TRANSACTIONS_M/D) for the selected branch/account.
@@ -102,7 +107,7 @@ Partial Class LinkPayment
 
         Dim DT As DataTable = GetDataTable(EBDB_CS, SQL)
 
-        GridView2.DataSource = GetSampleTransactions() ' DT.DefaultView ' 
+        GridView2.DataSource = DT.DefaultView ' GetSampleTransactions() '
         GridView2.DataBind()
         ShowEmptyState()
     End Sub

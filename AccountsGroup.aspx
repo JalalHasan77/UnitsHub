@@ -1,4 +1,4 @@
-<%@ Page Language="VB" AutoEventWireup="false" CodeFile="AccountsGroup.aspx.vb" Inherits="AccountsGroup" MaintainScrollPositionOnPostback="true" EnableEventValidation="false" %>
+﻿<%@ Page Language="VB" AutoEventWireup="false" CodeFile="AccountsGroup.aspx.vb" Inherits="AccountsGroup" MaintainScrollPositionOnPostback="true" EnableEventValidation="false" %>
 
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head runat="server">
@@ -214,6 +214,38 @@
         .pay-grid .del { width: 44px; text-align: center; }
         .pay-grid .code { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
+        /* Editable cells: look like plain text until hovered / focused */
+        .pay-grid td.edit-cell { padding: 4px 6px; }
+        .grid-input {
+            width: 100%;
+            min-width: 70px;
+            padding: 6px 7px;
+            border: 1.5px solid transparent;
+            border-radius: 7px;
+            background: transparent;
+            color: var(--ink);
+            font: inherit;
+            font-size: 13px;
+        }
+        .grid-input.narrow { min-width: 50px; }
+        .grid-input.code { font-variant-numeric: tabular-nums; }
+        .grid-input:hover { border-color: var(--border); background: #f8fafc; }
+        .grid-input:focus {
+            outline: none;
+            border-color: var(--brand-1);
+            background: #ffffff;
+            box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+        }
+        /* a value changed since the list was loaded / last saved */
+        .grid-input.changed { background: #fffbeb; border-color: #fcd34d; }
+
+        .lines-hint {
+            display: block;
+            margin: -4px 0 10px 0;
+            font-size: 12px;
+            color: var(--muted);
+        }
+
         .delete-row-btn {
             opacity: 0.75;
             cursor: pointer;
@@ -309,6 +341,7 @@
 
                 <div class="lines-section">
                     <span class="lines-title">Accounts</span>
+                    <span class="lines-hint">Click any value in the list to change it. Changes are kept when you click Save.</span>
 
                     <%-- ===== Entry line: fill in, then "Add" puts it in the grid (Enter also adds) ===== --%>
                     <asp:Panel ID="pnlEntryLine" runat="server" CssClass="entry-line" DefaultButton="btnAddLine">
@@ -360,11 +393,38 @@
                                 <asp:TemplateField HeaderText="#" ItemStyle-CssClass="seq" HeaderStyle-CssClass="seq">
                                     <ItemTemplate><%# Container.DataItemIndex + 1 %></ItemTemplate>
                                 </asp:TemplateField>
-                                <asp:BoundField DataField="Account" HeaderText="Account" />
-                                <asp:BoundField DataField="AccountType" HeaderText="Account type" />
-                                <asp:BoundField DataField="EscrowType" HeaderText="Escrow type" />
-                                <asp:BoundField DataField="AccountNo" HeaderText="Account no." ItemStyle-CssClass="code" />
-                                <asp:BoundField DataField="Branch" HeaderText="Branch" />
+                                <%-- Every cell is editable in place; edits are kept with the list and
+                                     written to the database by Save (see CaptureGridEdits) --%>
+                                <asp:TemplateField HeaderText="Account" ItemStyle-CssClass="edit-cell">
+                                    <ItemTemplate>
+                                        <asp:TextBox ID="txtRowAccount" runat="server" CssClass="grid-input" MaxLength="200"
+                                            Text='<%# Eval("Account") %>' ToolTip="Account" />
+                                    </ItemTemplate>
+                                </asp:TemplateField>
+                                <asp:TemplateField HeaderText="Account type" ItemStyle-CssClass="edit-cell">
+                                    <ItemTemplate>
+                                        <asp:TextBox ID="txtRowAccountType" runat="server" CssClass="grid-input" MaxLength="100"
+                                            Text='<%# Eval("AccountType") %>' ToolTip="Account type" />
+                                    </ItemTemplate>
+                                </asp:TemplateField>
+                                <asp:TemplateField HeaderText="Escrow type" ItemStyle-CssClass="edit-cell">
+                                    <ItemTemplate>
+                                        <asp:TextBox ID="txtRowEscrowType" runat="server" CssClass="grid-input" MaxLength="100"
+                                            Text='<%# Eval("EscrowType") %>' ToolTip="Escrow type" />
+                                    </ItemTemplate>
+                                </asp:TemplateField>
+                                <asp:TemplateField HeaderText="Account no." ItemStyle-CssClass="edit-cell">
+                                    <ItemTemplate>
+                                        <asp:TextBox ID="txtRowAccountNo" runat="server" CssClass="grid-input code" MaxLength="50"
+                                            Text='<%# Eval("AccountNo") %>' ToolTip="Account no." />
+                                    </ItemTemplate>
+                                </asp:TemplateField>
+                                <asp:TemplateField HeaderText="Branch" ItemStyle-CssClass="edit-cell">
+                                    <ItemTemplate>
+                                        <asp:TextBox ID="txtRowBranch" runat="server" CssClass="grid-input narrow" MaxLength="100"
+                                            Text='<%# Eval("Branch") %>' ToolTip="Branch" />
+                                    </ItemTemplate>
+                                </asp:TemplateField>
                             </Columns>
                         </asp:GridView>
                     </div>
@@ -377,6 +437,24 @@
                 </div>
             </div>
         </div>
+        <script type="text/javascript">
+            (function () {
+                var inputs = document.querySelectorAll('.grid-input');
+                for (var i = 0; i < inputs.length; i++) {
+                    (function (box) {
+                        var original = box.value;
+                        box.addEventListener('keydown', function (e) {
+                            // Enter would submit the form with its first button (the [X] close)
+                            if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); box.blur(); }
+                        });
+                        box.addEventListener('input', function () {
+                            if (box.value !== original) { box.classList.add('changed'); }
+                            else { box.classList.remove('changed'); }
+                        });
+                    })(inputs[i]);
+                }
+            })();
+        </script>
     </form>
 </body>
 </html>

@@ -33,6 +33,23 @@ Partial Class ContactMaintenance
         End Try
     End Sub
 
+    ''' <summary>
+    ''' "&lt;" / "&gt;" on any of the calendars: changing the month reloads the page, and every
+    ''' calendar popup is drawn hidden (display:none) by default - so it used to close at
+    ''' once and look as if the arrows did nothing. Keep the popup of the calendar that
+    ''' changed month open, showing the new month.
+    ''' </summary>
+    Protected Sub Calendar_VisibleMonthChanged(sender As Object, e As MonthChangedEventArgs) _
+        Handles calDOB.VisibleMonthChanged, calIssueDate.VisibleMonthChanged, calExpiryDate.VisibleMonthChanged
+
+        Dim cal As Calendar = TryCast(sender, Calendar)
+        If cal Is Nothing Then Exit Sub
+
+        ' The calendar's popup is the Panel it sits in
+        Dim popup As Panel = TryCast(cal.Parent, Panel)
+        If popup IsNot Nothing Then popup.Style("display") = "block"
+    End Sub
+
     Protected Sub calIssueDate_SelectionChanged(sender As Object, e As EventArgs) Handles calIssueDate.SelectionChanged
         Try
             txtIssueDate.Text = calIssueDate.SelectedDate.ToString("yyyy-MM-dd")

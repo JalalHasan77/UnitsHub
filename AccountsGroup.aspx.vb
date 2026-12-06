@@ -1,4 +1,4 @@
-Imports System.Data
+﻿Imports System.Data
 
 ''' <summary>
 ''' Popup page: sets up groups of accounts (UNITSHUB_ACCOUNTGROUP) and the accounts in
@@ -12,8 +12,11 @@ Imports System.Data
 '''
 ''' ADD    : the entry line (Account, Account type, Escrow type, Account no., Branch) + "Add" appends
 '''          one row to the grid and clears the line.
+''' EDIT   : every cell of the grid is a text box - change it in place.
 ''' DELETE : the bin icon removes a row from the grid (not from the database).
-''' The grid's rows are kept in ViewState (AccountsData) between postbacks.
+''' The grid's rows are kept in ViewState (AccountsData) between postbacks; what was
+''' typed into the grid is copied into them first (CaptureGridEdits) by Add, the bin
+''' and Save, so no edit is lost. Nothing reaches the database until Save.
 ''' </summary>
 Partial Class AccountsGroup
     Inherits System.Web.UI.Page
@@ -209,6 +212,8 @@ Partial Class AccountsGroup
     ''' Account and Account no. are required; the same Account no. + Branch can't be added twice.
     ''' </summary>
     Protected Sub btnAddLine_Click(sender As Object, e As EventArgs) Handles btnAddLine.Click
+        CaptureGridEdits()   ' keep what was typed into the list before it is redrawn
+
         Dim account As String = txtAccount.Text.Trim()
         Dim accountType As String = txtAccountType.Text.Trim()
         Dim escrowType As String = txtEscrowType.Text.Trim()
@@ -260,6 +265,8 @@ Partial Class AccountsGroup
         Dim rowIndex As Integer
         If Not Integer.TryParse(Convert.ToString(e.CommandArgument), rowIndex) Then Exit Sub
 
+        CaptureGridEdits()   ' keep edits made to the other rows
+
         Dim dt As DataTable = AccountsData
         If dt Is Nothing OrElse rowIndex < 0 OrElse rowIndex >= dt.Rows.Count Then Exit Sub
 
@@ -278,6 +285,7 @@ Partial Class AccountsGroup
     ''' </summary>
     Protected Sub btnSave_Click(sender As Object, e As EventArgs) Handles btnSave.Click
         Dim mode As String = SelectedMode
+        CaptureGridEdits()   ' what was typed into the list is what gets saved
         Dim dt As DataTable = AccountsData
 
         ' --- checks ---
@@ -300,6 +308,12 @@ Partial Class AccountsGroup
 
         If dt Is Nothing OrElse dt.Rows.Count = 0 Then
             ShowMessage("Add at least one account before saving.", False)
+            Exit Sub
+        End If
+
+        Dim rowsProblem As String = ValidateRows(dt)
+        If rowsProblem <> "" Then
+            ShowMessage("Nothing was saved: " & rowsProblem, False)
             Exit Sub
         End If
 
@@ -401,6 +415,62 @@ Partial Class AccountsGroup
         Catch ex As Exception
             Return "The new accounts were saved, but the previous ones couldn't be closed: " & ex.Message
         End Try
+
+        Return ""
+    End Function
+
+    ''' <summary>
+    ''' Copies what is in the grid's text boxes back into AccountsData (row by row, in
+    ''' the same order). Called before anything redraws the grid or saves it.
+    ''' </summary>
+    Private Sub CaptureGridEdits()
+        Dim dt As DataTable = AccountsData
+        If dt Is Nothing Then Exit Sub
+
+        For Each gr As GridViewRow In gvAccounts.Rows
+            If gr.RowType <> DataControlRowType.DataRow Then Continue For
+            Dim i As Integer = gr.RowIndex     ' no paging: row N of the grid = row N of the table
+            If i < 0 OrElse i >= dt.Rows.Count Then Continue For
+
+            dt.Rows(i)("Account") = CellText(gr, "txtRowAccount")
+            dt.Rows(i)("AccountType") = CellText(gr, "txtRowAccountType")
+            dt.Rows(i)("EscrowType") = CellText(gr, "txtRowEscrowType")
+            dt.Rows(i)("AccountNo") = CellText(gr, "txtRowAccountNo")
+            dt.Rows(i)("Branch") = CellText(gr, "txtRowBranch")
+        Next
+
+        AccountsData = dt
+    End Sub
+
+    Private Shared Function CellText(Row As GridViewRow, BoxId As String) As String
+        Dim box As TextBox = TryCast(Row.FindControl(BoxId), TextBox)
+        Return If(box Is Nothing, "", box.Text.Trim())
+    End Function
+
+    ''' <summary>
+    ''' Checks the rows before Save: every row needs an Account and an Account no., and the
+    ''' same Account no. + Branch can't appear twice. "" when all is fine, else what to fix.
+    ''' </summary>
+    Private Shared Function ValidateRows(dt As DataTable) As String
+        Dim seen As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+
+        For i As Integer = 0 To dt.Rows.Count - 1
+            Dim r As DataRow = dt.Rows(i)
+            Dim rowNo As Integer = i + 1
+            Dim account As String = Convert.ToString(r("Account")).Trim()
+            Dim accountNo As String = Convert.ToString(r("AccountNo")).Trim()
+            Dim branch As String = Convert.ToString(r("Branch")).Trim()
+
+            If account = "" Then Return "row " & rowNo & " has no Account."
+            If accountNo = "" Then Return "row " & rowNo & " (" & account & ") has no Account no."
+
+            Dim key As String = accountNo & "|" & branch
+            If seen.ContainsKey(key) Then
+                Return "rows " & seen(key) & " and " & rowNo & " have the same Account no. " & accountNo &
+                       If(branch = "", "", " (" & branch & ")") & "."
+            End If
+            seen(key) = rowNo
+        Next
 
         Return ""
     End Function

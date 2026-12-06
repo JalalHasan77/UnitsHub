@@ -489,7 +489,71 @@ Partial Class AutoTransferPlanForm
         Next
 
         PlanDraft = draft
+
+        ' Show each row with its account's CURRENT values from the plan's account group
+        Dim refreshed As Integer = RefreshRowsFromAccountGroup(draft)
+        If refreshed > 0 Then
+            lblMessage.CssClass = "msg-error"
+            lblMessage.Text = refreshed & " row(s) were updated to the current account numbers of the account group. " &
+                              "Click Save plan to keep them."
+        End If
     End Sub
+
+    ''' <summary>
+    ''' Brings every row up to date with the plan's account group: a row whose Account
+    ''' matches an active account of the group (same name, case and spaces ignored) gets
+    ''' that account's Escrow type, Account no. and Branch. Rows with no match are left
+    ''' as they are. Returns how many rows changed (they are saved only by Save plan).
+    ''' </summary>
+    Private Function RefreshRowsFromAccountGroup(draft As PlanDraftModel) As Integer
+        Dim options As Data.DataTable = GetAccountOptions()
+        If options Is Nothing OrElse options.Rows.Count = 0 OrElse Not options.Columns.Contains("ACCOUNT") Then Return 0
+
+        Dim Norm = Function(s As String) System.Text.RegularExpressions.Regex.Replace(If(s, "").Trim().ToUpperInvariant(), "\s+", " ")
+
+        Dim byName As New Dictionary(Of String, Data.DataRow)
+        For Each r As Data.DataRow In options.Rows
+            Dim key As String = Norm(Convert.ToString(r("ACCOUNT")))
+            If key <> "" AndAlso Not byName.ContainsKey(key) Then byName(key) = r
+        Next
+
+        Dim changed As Integer = 0
+        For Each g As GroupEntry In draft.Groups
+            For Each d As DetailEntry In g.Details
+                Dim r As Data.DataRow = Nothing
+                If Not byName.TryGetValue(Norm(d.AccountDescription), r) Then Continue For
+
+                Dim accNo As String = Convert.ToString(r("ACCOUNT_NO")).Trim()
+                Dim branch As String = Convert.ToString(r("BRANCH")).Trim()
+                Dim escrow As String = Convert.ToString(r("ESCROW_TYPE")).Trim()
+                If accNo = "" Then Continue For     ' never blank a row's number
+
+                If accNo <> If(d.AccountNumber, "").Trim() OrElse branch <> If(d.Branch, "").Trim() OrElse
+                   escrow <> If(d.TypeOfEscrow, "").Trim() Then
+                    d.AccountNumber = accNo
+                    d.Branch = branch
+                    d.TypeOfEscrow = escrow
+                    changed += 1
+                End If
+            Next
+        Next
+        Return changed
+    End Function
+
+    ''' <summary>
+    ''' Account no. as shown in the rows: real numbers as they are; a placeholder such as
+    ''' "@CustomerAccount640" with a note that AutoTransfer puts the account assigned at reservation there.
+    ''' </summary>
+    Protected Function AccountNoDisplay(Value As Object) As String
+        Dim text As String = Convert.ToString(Value).Trim()
+        Dim encoded As String = Server.HtmlEncode(text)
+        Dim m = System.Text.RegularExpressions.Regex.Match(text, "^@CustomerAccount\s*(\d{3})?$",
+                                                           System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+        If Not m.Success Then Return encoded
+
+        ' AutoTransfer always puts the account assigned at reservation (Pre Sales Account) here
+        Return encoded & "<span class=""acc-note"">account assigned at reservation</span>"
+    End Function
 
     ''' <summary>
     ''' Rebinds the groups repeater. Deliberately called from PreRender (after all postback

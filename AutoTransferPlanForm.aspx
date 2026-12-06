@@ -219,6 +219,9 @@
         .detail-table td { padding: 7px 16px; border-top: 1px solid var(--border); }
         .detail-table td.num { text-align: right; }
 
+        /* Under a placeholder account no. (@CustomerAccount640): what AutoTransfer puts there */
+        .acc-note { display: block; font-size: 11px; color: var(--muted); }
+
         .row-actions { white-space: nowrap; }
         .row-actions a {
             display: inline-block;
@@ -426,7 +429,7 @@
                                         <tr>
                                             <td><%# Eval("AccountDescription") %></td>
                                             <td><%# Eval("TypeOfEscrow") %></td>
-                                            <td><%# Eval("AccountNumber") %></td>
+                                            <td><%# AccountNoDisplay(Eval("AccountNumber")) %></td>
                                             <td><%# Eval("Branch") %></td>
                                             <td><%# Eval("SystemName") %></td>
                                             <td class="num"><%# Eval("Debit") %></td>

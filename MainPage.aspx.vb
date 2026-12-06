@@ -1,4 +1,4 @@
-Imports System.Data
+﻿Imports System.Data
 Imports System.Globalization
 Imports System.Collections
 Imports System.Collections.Generic
@@ -1055,6 +1055,10 @@ Partial Class MainPage
         ' does not contain a property with the name 'Reference'" on the first real row.
         Dim RequiredKeyFields As New List(Of String) From {"Reference", "Status"}
 
+        ' The Reference column's name exactly as this project spells it (Oracle's quoted
+        ' names are case-sensitive: "REFERENCE" <> "Reference") - used for the sort below
+        Dim ReferenceColumn As String = ""
+
         For Each item In aliases
 
             Dim displayOrder As Integer = item.Item1
@@ -1067,6 +1071,8 @@ Partial Class MainPage
             Dim isRequiredKey As Boolean = RequiredKeyFields.Contains(uiName, StringComparer.OrdinalIgnoreCase)
 
             If isVisible OrElse isRequiredKey Then
+
+                If uiName.Trim().Equals("Reference", StringComparison.OrdinalIgnoreCase) Then ReferenceColumn = uiName
 
                 ' Inner (pivot) field
                 InnerFields.Add(
@@ -1154,6 +1160,19 @@ Partial Class MainPage
             sb.AppendLine("    AND SS.STATE_ID = Q.""Status""")
             sb.AppendLine("    AND SS.SUBSTATE_ID = Q.""SubStatus""")
         End If
+
+        ' Units in Reference order, "naturally": the text part first, then the number at
+        ' the end as a NUMBER, so SAHEL01, SAHEL08, SAHEL11 ... SAHEL100 (not SAHEL100
+        ' before SAHEL2). References without a trailing number sort by their text;
+        ' NODE_ID breaks ties so the order never changes between loads.
+        sb.AppendLine("ORDER BY")
+        If ReferenceColumn <> "" Then
+            Dim RefCol As String = "TRIM(Q.""" & ReferenceColumn & """)"
+            sb.AppendLine("    UPPER(REGEXP_REPLACE(" & RefCol & ", '[0-9]+$', '')) NULLS LAST,")
+            sb.AppendLine("    TO_NUMBER(REGEXP_SUBSTR(" & RefCol & ", '[0-9]+$')) NULLS FIRST,")
+            sb.AppendLine("    UPPER(" & RefCol & "),")
+        End If
+        sb.AppendLine("    Q.""NODE_ID""")
 
         Return sb.ToString()
 
@@ -1917,6 +1936,8 @@ Partial Class MainPage
     ''' DISPLAY_ORDER for the current project/unit type (set by loadData).
     ''' </summary>
     Private Sub ApplyNodeStatusChange(NodeId As String, ToStatusId As String, Optional ToSubStateId As String = "")
+        ' No target = the action doesn't move the unit; never write an empty (NULL) status
+        If String.IsNullOrWhiteSpace(ToStatusId) Then Exit Sub
 
         Dim safeNodeId As String = If(NodeId, "").Replace("'", "''")
         Dim safeToStatusId As String = If(ToStatusId, "").Replace("'", "''")
@@ -1993,6 +2014,40 @@ Partial Class MainPage
     ''' registers a JavaScript alert() to run on the page instead, which is the actual
     ''' web equivalent of a message box.
     ''' </summary>
+    ''' <summary>Browser alert explaining why an action didn't do what it should.</summary>
+    Private Sub ShowActionAlert(Message As String)
+        Dim script As String = "alert('" & HttpUtility.JavaScriptStringEncode(If(Message, "")) & "');"
+        ClientScript.RegisterStartupScript(Me.GetType(), "ActionAlert_" & Guid.NewGuid().ToString("N"), script, True)
+    End Sub
+
+    ''' <summary>The unit's current Status value (UNITSHUB_NODE_ATTRIBUTE_VALUE), "" if none.</summary>
+    Private Function GetNodeStatus(NodeId As String) As String
+        Dim safeNodeId As String = If(NodeId, "").Trim().Replace("'", "''")
+        Return Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
+            "SELECT V.VALUE_TEXT FROM UNITSHUB_NODES N " &
+            "JOIN UNITSHUB_ATTRIBUTES A ON A.PROJECT_ID = N.PROJECT_ID AND A.NODE_TYPE_ID = N.NODE_TYPE_ID AND UPPER(A.ATTRIBUTE_NAME) = 'STATUS' " &
+            "JOIN UNITSHUB_NODE_ATTRIBUTE_VALUE V ON V.NODE_ID = N.NODE_ID AND TO_NUMBER(V.DISPLAY_ORDER) = TO_NUMBER(A.DISPLAY_ORDER) " &
+            "WHERE N.NODE_ID = '" & safeNodeId & "' AND ROWNUM = 1")).Trim()
+    End Function
+
+    ''' <summary>Readable status / sub-status, e.g. "Vacant", "Sold - Waiting 2nd Payment", "all statuses".</summary>
+    Private Function StatusLabel(ProjectId As String, StateId As String, SubStateId As String) As String
+        Dim st As String = If(StateId, "").Trim()
+        Dim sb As String = If(SubStateId, "").Trim()
+        If st = "" OrElse st = "*" Then Return "all statuses"
+        Dim p As String = If(ProjectId, "").Replace("'", "''")
+
+        Dim name As String = Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
+            "SELECT STATUS FROM UNITSHUB_PROJECTSTATUS WHERE PROJECT_ID = '" & p & "' AND STATE_ID = '" & st.Replace("'", "''") & "'")).Trim()
+        If name = "" Then name = st
+        If sb = "" OrElse sb = "*" Then Return name & If(sb = "*", " (all sub-statuses)", "")
+
+        Dim subName As String = Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
+            "SELECT SUBTITLE FROM UNITSHUB_PROJECTSUBSTATUS WHERE PROJECT_ID = '" & p & "' AND STATE_ID = '" & st.Replace("'", "''") &
+            "' AND SUBSTATE_ID = '" & sb.Replace("'", "''") & "'")).Trim()
+        Return name & " - " & If(subName = "", sb, subName)
+    End Function
+
     Private Sub ShowNodeIdMessageBox(NodeId As String)
         Dim safeNodeId As String = HttpUtility.JavaScriptStringEncode(If(NodeId, ""))
         Dim script As String = "alert('Node ID: " & safeNodeId & "');"
@@ -2470,6 +2525,8 @@ Partial Class MainPage
         ' here, so a stale page can't use an action the user no longer has there)
         Dim Placement As WorkflowAction = FindActionPlacement(StateId, SubStateId, ActionId)
         If Placement Is Nothing Then
+            ShowActionAlert("'" & Convert.ToString(DT.Rows(0)("ACTION_TITLE")) & "' was not applied: it is not placed in " &
+                            StatusLabel(ProjectId, StateId, SubStateId) & " for you (check its placements and rights).")
             loadData()
             Exit Sub
         End If
@@ -2489,14 +2546,43 @@ Partial Class MainPage
                                                   DialoguePage.IndexOf("ReserveUnit", StringComparison.OrdinalIgnoreCase) >= 0)
 
                 Dim ChangeStatus As Boolean = True
+                Dim NotChangedReason As String = ""      ' shown to the user when the status stays
                 If FromReserveUnit Then
                     ChangeStatus = False
                     If Row IsNot Nothing AndAlso Row.Count > 0 AndAlso Row(0).ContainsKey("ChangeStatus") Then
                         ChangeStatus = (Convert.ToString(Row(0)("ChangeStatus")) = "True")
                     End If
+                    If Not ChangeStatus Then
+                        NotChangedReason = "Reserve A Unit did not allow it"
+                        If Row IsNot Nothing AndAlso Row.Count > 0 AndAlso Row(0).ContainsKey("ChangeStatusReason") Then
+                            NotChangedReason &= ": " & Convert.ToString(Row(0)("ChangeStatusReason"))
+                        End If
+                    End If
                 End If
 
-                If ChangeStatus Then ApplyNodeStatusChange(NodeId, ToStatusId, ToSubStateId)
+                ' An empty target means "Doesn't move the unit" (as the placement screens call it):
+                ' the status must stay as it is, never be overwritten with NULL
+                If ChangeStatus AndAlso String.IsNullOrWhiteSpace(ToStatusId) Then
+                    ChangeStatus = False
+                    NotChangedReason = "its placement in " & StatusLabel(ProjectId, Placement.PlacementStatusId, Placement.PlacementSubStateId) &
+                                       " has no 'To status' (""Doesn't move the unit""). Set the target there"
+                End If
+
+                If ChangeStatus Then
+                    ApplyNodeStatusChange(NodeId, ToStatusId, ToSubStateId)
+
+                    ' Check it really landed (a failed UPDATE leaves the old status)
+                    Dim NowStatus As String = GetNodeStatus(NodeId)
+                    If NowStatus <> ToStatusId.Trim() Then
+                        ChangeStatus = False
+                        NotChangedReason = "the unit's status could not be updated in the database (it is still '" & NowStatus & "')"
+                    End If
+                End If
+
+                If Not ChangeStatus AndAlso NotChangedReason <> "" Then
+                    ShowActionAlert("'" & Convert.ToString(DT.Rows(0)("ACTION_TITLE")) & "' did not change the unit's status: " &
+                                    NotChangedReason & ".")
+                End If
                 Try
                     ContactId = Row(0)("CONTACT_ID").ToString 'GetReturnValueField(returnValue, "CONTACT_ID")
                     Comments = Row(0)("COMMENTS").ToString 'GetReturnValueField(returnValue, "COMMENTS")
@@ -2504,7 +2590,7 @@ Partial Class MainPage
                 Catch ex As Exception
 
                 End Try
-                UpsertCustomerProperty(NodeId, ContactId, ToStatusId, Comments, ACCOUNT)
+                UpsertCustomerProperty(NodeId, ContactId, If(ChangeStatus, ToStatusId, StateId), Comments, ACCOUNT)
 
                 ' InsertHistory comes back from ReserveUnit: "True" only when a customer or a
                 ' payment was assigned in the form. If the status did not change,

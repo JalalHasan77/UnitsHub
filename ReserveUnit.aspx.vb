@@ -1,4 +1,4 @@
-Imports System.Data
+﻿Imports System.Data
 Imports System.DateTime
 Imports System.Drawing
 Imports System.Globalization
@@ -27,8 +27,17 @@ Partial Class ReserveUnit
             ' NEED_PAYMENT: 1 = payment needed (show the panel), 0 / missing = no payment (hide it)
             pnlPayments.Visible = IsPaymentNeeded(NeedsPayment)
 
-            ' Load the unit's customer (CONTACT_ID), account and comments from UNITSHUB_CUSTOMERPROPERTIES
-            LoadCustomerFromProperties()
+            ' Fresh start every time: nothing from an earlier reservation of this unit
+            ' (customer, account, comments) is loaded. The form stays disabled until a
+            ' customer is picked with "Customer / CPR:" or "Add New Customer".
+            ' (LoadCustomerFromProperties is kept below, no longer called.)
+            lblCID.Text = ""
+            txtAccount.Text = ""
+            txtComments.Text = ""
+
+            ' ...and no payment links left over from earlier reservations of this unit:
+            ' they are removed, so "Link a payment" starts again at the plan's 1st payment
+            ViewState("ClearedPaymentNums") = ClearPreviousPaymentLinks()
 
             ' Remember the customer the form opened with, so Save can tell whether a
             ' different customer was assigned during this visit.
@@ -222,6 +231,16 @@ Partial Class ReserveUnit
         Dim ChangeStatus As Boolean = Not String.IsNullOrWhiteSpace(lblCID.Text) AndAlso AreAllRequiredPaymentsLinked()
         SelectedCustomer.Add("ChangeStatus", If(ChangeStatus, "True", "False"))
 
+        ' Why not, for MainPage's message
+        Dim ChangeStatusReason As String = ""
+        If String.IsNullOrWhiteSpace(lblCID.Text) Then
+            ChangeStatusReason = "no customer was selected"
+        ElseIf Not ChangeStatus Then
+            ChangeStatusReason = "not every required payment of the unit's payment plan is linked" &
+                                 If(String.IsNullOrWhiteSpace(getPaymentPlan()), " (the unit has no payment plan)", "")
+        End If
+        SelectedCustomer.Add("ChangeStatusReason", ChangeStatusReason)
+
         ' InsertHistory = True only when something was assigned during this visit:
         '   - a customer different from the one the form opened with, or
         '   - at least one payment linked with lnkLinkPayment.
@@ -231,11 +250,16 @@ Partial Class ReserveUnit
         Dim PaymentAssigned As Boolean = (ViewState("PaymentAssigned") IsNot Nothing AndAlso CBool(ViewState("PaymentAssigned")))
         Dim ForgottenNums As List(Of String) = TryCast(ViewState("ForgottenPaymentNums"), List(Of String))
         Dim PaymentForgotten As Boolean = (ForgottenNums IsNot Nothing AndAlso ForgottenNums.Count > 0)
-        SelectedCustomer.Add("InsertHistory", If(CustomerAssigned OrElse PaymentAssigned OrElse PaymentForgotten, "True", "False"))
+        Dim ClearedNums As List(Of String) = TryCast(ViewState("ClearedPaymentNums"), List(Of String))
+        Dim PaymentsCleared As Boolean = (ClearedNums IsNot Nothing AndAlso ClearedNums.Count > 0)
+        SelectedCustomer.Add("InsertHistory", If(CustomerAssigned OrElse PaymentAssigned OrElse PaymentForgotten OrElse PaymentsCleared, "True", "False"))
 
         ' Summary of what was assigned during this visit; MainPage saves it into
         ' UNITSHUB_UNITSHISTORY.SUMMARY
         Dim Summary As New List(Of String)
+        If PaymentsCleared Then
+            Summary.Add("Previous payment links removed (Payment No. " & String.Join(", ", ClearedNums) & ").")
+        End If
         If CustomerAssigned Then
             Summary.Add("Customer " & lblCID.Text & " is assigned")
         End If
@@ -273,6 +297,50 @@ Partial Class ReserveUnit
                                     skipPostBack:=False)
 
     End Sub
+    ''' <summary>
+    ''' Fresh start for payments: every ACTIVE UNITSHUB_PAYMENTS row of this unit (any
+    ''' customer - links left over from earlier reservations) is set to ACTIVE = 'N'.
+    ''' All the payment logic only uses ACTIVE = 'Y' rows, so to it they are gone, and the
+    ''' next "Link a payment" takes the plan's 1st line again. The rows themselves stay, so
+    ''' history entries that name their PAYMENT_ID still resolve.
+    ''' Runs ONLY when the unit is Vacant (state 0000, or a status named "Vacant ..."), so
+    ''' an action that reuses this form on a Sold unit can never remove real payments.
+    ''' Returns the PAYMENT_IDs it removed (for the history Summary on Save).
+    ''' </summary>
+    Private Function ClearPreviousPaymentLinks() As List(Of String)
+        Dim Cleared As New List(Of String)
+        If String.IsNullOrWhiteSpace(lblPID.Text) OrElse Not IsUnitVacant() Then Return Cleared
+
+        Dim safeNode As String = lblPID.Text.Trim().Replace("'", "''")
+        Dim DT As DataTable = GetDataTable(EBDB,
+            "SELECT PAYMENT_ID FROM UNITSHUB_PAYMENTS WHERE NODE_ID = '" & safeNode & "' AND ACTIVE = 'Y' ORDER BY PAYMENT_ID")
+        If DT Is Nothing OrElse DT.Rows.Count = 0 Then Return Cleared
+
+        For Each r As DataRow In DT.Rows
+            Cleared.Add(Convert.ToString(r("PAYMENT_ID")).Trim())
+        Next
+
+        DB.ExecuteNonQuery(EBDB_CS,
+            "UPDATE UNITSHUB_PAYMENTS SET ACTIVE = 'N' WHERE NODE_ID = '" & safeNode & "' AND ACTIVE = 'Y'")
+        Return Cleared
+    End Function
+
+    ''' <summary>
+    ''' True when the unit's status (STATEID passed by MainPage, i.e. the unit's real
+    ''' status) is Vacant: STATE_ID 0000, or its name in UNITSHUB_PROJECTSTATUS starts
+    ''' with "Vacant".
+    ''' </summary>
+    Private Function IsUnitVacant() As Boolean
+        Dim st As String = lblSTATEID.Text.Trim()
+        If st = "" Then Return False
+        If st = "0000" Then Return True
+
+        Dim name As String = Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
+            "SELECT STATUS FROM UNITSHUB_PROJECTSTATUS WHERE PROJECT_ID = '" & lblPRJID.Text.Trim().Replace("'", "''") &
+            "' AND STATE_ID = '" & st.Replace("'", "''") & "'")).Trim()
+        Return name.StartsWith("Vacant", StringComparison.OrdinalIgnoreCase)
+    End Function
+
     ''' <summary>
     ''' Writes txtAccount into UNITSHUB_CUSTOMERPROPERTIES.UNIT_ACCOUNT of this unit +
     ''' customer's row (NODE_ID + CONTACT_ID), so AutoTransfer shows it as the Pre Sales

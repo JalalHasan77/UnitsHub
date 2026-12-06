@@ -1,0 +1,1 @@
+select * from BBSP_GENERATED_OPERATIONS_M where GOPM_CODE='PSS'

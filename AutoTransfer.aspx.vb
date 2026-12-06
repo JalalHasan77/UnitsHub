@@ -1,4 +1,4 @@
-Imports System.Data
+﻿Imports System.Data
 Imports System.DateTime
 Imports System.Drawing
 Imports System.Globalization
@@ -29,6 +29,13 @@ Partial Class AutoTransfer
             LoadAmounts()       ' Paid Amount, Remaining
             BindTransactions()  ' Transactions grid (UNITSHUB_ATP_DETAILS)
             LoadNextInvoiceNo() ' lblInvoiceNo
+
+            ' The payment this transfer is implemented on must be linked first
+            Dim PaymentProblem As String = GetMissingPaymentProblem()
+            If PaymentProblem <> "" Then
+                AppendErrorMessage(PaymentProblem)
+                btnPost.Enabled = False
+            End If
         End If
 
         ' Once an invoice PDF exists (ViewState), keep Display / Re-Generate usable
@@ -334,10 +341,12 @@ Partial Class AutoTransfer
                     If Account = "" Then
                         AccountProblems.Add(LineName & ": no account number in the AutoTransfer plan")
                     ElseIf IsPlaceholderAccount(Account) Then
-                        If lblPreSalesAccount.Text.Trim() <> "" Then
-                            Account = lblPreSalesAccount.Text.Trim()
+                        Dim Problem As String = ""
+                        Dim RealAccount As String = ResolvePlaceholderAccount(Account, Problem)
+                        If RealAccount <> "" Then
+                            Account = RealAccount
                         Else
-                            AccountProblems.Add(LineName & ": the unit has no linked account (Pre Sales Account) - link one in Reserve A Unit")
+                            AccountProblems.Add(LineName & ": " & Problem)
                         End If
                     End If
 
@@ -866,11 +875,29 @@ Partial Class AutoTransfer
     End Function
 
     ''' <summary>
-    ''' True for a plan account that stands for "the customer's account", e.g.
-    ''' "200-xxxxx": it contains an x (real account numbers are digits and a dash).
+    ''' True for a plan account that stands for "the customer's account" rather than a
+    ''' real account number: "@CustomerAccount640", "@CustomerAccount" (anything starting
+    ''' with @), or, in older plans, "200-xxxxx" (any x in it).
+    ''' Real account numbers are digits and a dash only.
     ''' </summary>
     Private Function IsPlaceholderAccount(Account As String) As Boolean
-        Return If(Account, "").IndexOf("x"c.ToString(), StringComparison.OrdinalIgnoreCase) >= 0
+        Dim a As String = If(Account, "").Trim()
+        Return a.StartsWith("@") OrElse a.IndexOf("x", StringComparison.OrdinalIgnoreCase) >= 0
+    End Function
+
+    ''' <summary>
+    ''' The real account for a placeholder (see IsPlaceholderAccount): always the account
+    ''' assigned to the unit when it was reserved - the Pre Sales Account
+    ''' (UNITSHUB_CUSTOMERPROPERTIES.UNIT_ACCOUNT, picked with Link Account in Reserve A
+    ''' Unit). Returns "" with the reason in Problem when the unit has none.
+    ''' </summary>
+    Private Function ResolvePlaceholderAccount(Placeholder As String, ByRef Problem As String) As String
+        Problem = ""
+        Dim PreSales As String = lblPreSalesAccount.Text.Trim()
+        If PreSales <> "" Then Return PreSales
+
+        Problem = "the unit has no account assigned at reservation (Pre Sales Account) - link one in Reserve A Unit"
+        Return ""
     End Function
 
     ''' <summary>First of the given columns that exists in the row, as text ("" if none).</summary>
@@ -908,12 +935,18 @@ Partial Class AutoTransfer
             If Acc = "" Then
                 Bad.Add("line " & LineNo & " (no account)")
             ElseIf IsPlaceholderAccount(Acc) Then
-                Bad.Add("line " & LineNo & " (" & Acc & " - no linked account)")
+                Bad.Add("line " & LineNo & " (" & Acc & " - the customer's account was not found)")
             End If
         Next
 
         If LineNo = 0 Then
             ShowMessage("Nothing to post.", False)
+            Return False
+        End If
+
+        Dim PaymentProblem As String = GetMissingPaymentProblem()
+        If PaymentProblem <> "" Then
+            ShowMessage(PaymentProblem, False)
             Return False
         End If
 
@@ -942,11 +975,16 @@ Partial Class AutoTransfer
     ''' message is shown; otherwise nothing is recorded.
     ''' </summary>
     Protected Sub btnPost_Click(sender As Object, e As EventArgs) Handles btnPost.Click
-        'If Get_Dannat_Status() = "Handed Over" Then
-        '    udf.ShowMessage(Page, "Already Handed Over", True)
-        '    reflectPropertyStatusOnButtons()
-        '    Exit Sub
-        'End If
+
+        Dim Post As Boolean = False
+        Dim Host As New clsCore
+        Try
+            Host.InitializeHost("ICBS")
+        Catch ex As Exception
+            IO.File.AppendAllText(System.AppDomain.CurrentDomain.BaseDirectory().ToString() &
+                                  "\" & Now.Date.ToString("yyyyMMdd") & ".txt", vbCrLf & ex.Message & vbCrLf & "Could not initialize Host.InitializeHost('ICBS')")
+            Exit Sub
+        End Try
 
         If Validate_Entries() Then
             '    'cmd_Post.Visible = False
@@ -975,13 +1013,13 @@ Partial Class AutoTransfer
 
                     lnEntry = lnEntry + 1
                     Dim lcError As String = ""
-                    'If Not Host.Pass_Batch_Entry("PSS", lnEntries, lnEntry, Acc, tra, amt, ref, Nar, lcError, lnTraNo) Then
-                    '    ShowMessage(lcError, False)
-                    '    AllPosted = False
-                    '    If lnEntry = 1 Then
-                    '        Exit Sub
-                    '    End If
-                    'End If
+                    If Not Host.Pass_Batch_Entry("PSS", lnEntries, lnEntry, Acc, tra, amt, ref, Nar, lcError, lnTraNo) Then
+                        ShowMessage(lcError, False)
+                        AllPosted = False
+                        If lnEntry = 1 Then
+                            Exit Sub
+                        End If
+                    End If
 
                     PostedLines.Add(New PostedLine With {
                         .Account = Acc,
@@ -1756,6 +1794,63 @@ Partial Class AutoTransfer
     End Function
 
     ''' <summary>
+    ''' WHERE clause for the ACTIVE UNITSHUB_PAYMENTS row this transfer is implemented on:
+    ''' this unit + customer, PLAN_ID / SEQ = the group's IMPLEMENT_ON (lblPlanID /
+    ''' lblPlanSeq). PLAN_ID and SEQ are compared without leading zeros, so "1" and
+    ''' "00001" match.
+    ''' </summary>
+    Private Function ImplementOnPaymentWhere() As String
+        Dim Q = Function(Value As String) "'" & If(Value, "").Replace("'", "''") & "'"
+        Dim NoZeros = Function(Value As String) As String
+                          Dim t As String = If(Value, "").Trim().TrimStart("0"c)
+                          Return If(t = "", "0", t)
+                      End Function
+
+        Return " WHERE NODE_ID    = " & Q(lblPID.Text.Trim()) &
+               "   AND CONTACT_ID = " & Q(lblCID.Text.Trim()) &
+               "   AND NVL(LTRIM(TRIM(PLAN_ID), '0'), '0') = " & Q(NoZeros(lblPlanID.Text)) &
+               "   AND NVL(LTRIM(TRIM(SEQ), '0'), '0')     = " & Q(NoZeros(lblPlanSeq.Text)) &
+               "   AND ACTIVE     = 'Y'"
+    End Function
+
+    ''' <summary>
+    ''' "" when posting may go ahead; otherwise why not: the group is implemented on a
+    ''' payment-plan line (IMPLEMENT_ON) but this unit + customer has no ACTIVE payment
+    ''' linked for it. Groups without IMPLEMENT_ON need no payment.
+    ''' </summary>
+    Private Function GetMissingPaymentProblem() As String
+        If lblPlanID.Text.Trim() = "" Then Return ""
+
+        If String.IsNullOrWhiteSpace(lblCID.Text) Then
+            Return "Can't post: this unit has no customer. Reserve it (Reserve A Unit) first."
+        End If
+
+        Dim Count As Integer = 0
+        Integer.TryParse(Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
+            "SELECT COUNT(*) FROM UNITSHUB_PAYMENTS" & ImplementOnPaymentWhere())), Count)
+        If Count > 0 Then Return ""
+
+        ' Name of that payment-plan line, e.g. "Reservation", for the message
+        Dim LineName As String = Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
+            "SELECT DESCRIPTION FROM UNITSHUB_PAYMENTPLANDETAILS " &
+            "WHERE NVL(LTRIM(TRIM(PLAN_ID), '0'), '0') = NVL(LTRIM('" & lblPlanID.Text.Trim().Replace("'", "''") & "', '0'), '0') " &
+            "AND NVL(LTRIM(TRIM(DETAIL_ID), '0'), '0') = NVL(LTRIM('" & lblPlanSeq.Text.Trim().Replace("'", "''") & "', '0'), '0') " &
+            "AND ROWNUM = 1")).Trim()
+        Dim What As String = If(LineName = "", "payment " & lblPlanSeq.Text.Trim(), "the '" & LineName & "' payment") &
+                             " (plan " & lblPlanID.Text.Trim() & ", line " & lblPlanSeq.Text.Trim() & ")"
+
+        Return "Can't post: " & What & " is not linked to this unit for " &
+               If(lblCustomerName.Text.Trim() = "", "its customer", lblCustomerName.Text.Trim()) &
+               ". Link it in Reserve A Unit (Link a payment) first."
+    End Function
+
+    ''' <summary>Adds a red message to whatever the message bar already shows.</summary>
+    Private Sub AppendErrorMessage(Message As String)
+        Dim Existing As String = If(lblMessage.Visible, Server.HtmlDecode(lblMessage.Text), "")
+        ShowMessage(If(Existing = "", Message, Existing & " | " & Message), False)
+    End Sub
+
+    ''' <summary>
     ''' Marks the payment this AutoTransfer was implemented on (UNITSHUB_PAYMENTS row of
     ''' this unit + customer + PLAN_ID/SEQ from the group's IMPLEMENT_ON, ACTIVE = 'Y'):
     '''   LASTAUTOTRANSFER     = the AutoTransfer group's title
@@ -1768,12 +1863,10 @@ Partial Class AutoTransfer
     Private Function UpdatePaymentAutoTransfer(UnitPaymentId As String, DateNTime As Long) As Integer
         Dim Q = Function(Value As String) "'" & If(Value, "").Replace("'", "''") & "'"
 
-        Dim WhereClause As String =
-            " WHERE NODE_ID    = " & Q(lblPID.Text.Trim()) &
-            "   AND CONTACT_ID = " & Q(lblCID.Text.Trim()) &
-            "   AND PLAN_ID    = " & Q(lblPlanID.Text.Trim()) &
-            "   AND SEQ        = " & Q(lblPlanSeq.Text.Trim()) &
-            "   AND ACTIVE     = 'Y'"
+        ' Group without "implement on": no payment to mark (not a problem)
+        If lblPlanID.Text.Trim() = "" Then Return -1
+
+        Dim WhereClause As String = ImplementOnPaymentWhere()
 
         Dim Matches As Integer = 0
         Integer.TryParse(Convert.ToString(DB.RetreiveScalarSTRING(EBDB, "SELECT COUNT(*) FROM UNITSHUB_PAYMENTS" & WhereClause)), Matches)
