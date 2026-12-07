@@ -67,8 +67,14 @@ Public Class clsCore
         Dim myCMD As OleDbCommand = New OleDbCommand("BS_MV.MV_INS_TRS_DETAIL", oc) '
         myCMD.CommandType = CommandType.StoredProcedure
         Dim V_LINE_NBR As Integer = lnLineNo
-        Dim lcPlainAccount As String = Mid(Replace(lcAccount, "-", ""), 4)
-        Dim lcBranch As String = Mid(Replace(lcAccount, "-", ""), 1, 3)
+
+
+        Dim AccountComponenert As String()
+        AccountComponenert = Split(lcAccount, "-")
+        Dim lcPlainAccount As String = AccountComponenert(1)
+        Dim lcBranch As String = AccountComponenert(0)
+
+
         Dim P_ACC_IND As Integer = 1
         Dim P_ACTP_TYPE As String = 588
         If Len(lcPlainAccount) = 9 Then

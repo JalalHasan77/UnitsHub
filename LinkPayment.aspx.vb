@@ -85,7 +85,7 @@ Partial Class LinkPayment
         If(ShowUnlinkedOnly, "       , CTC.NAME, CTC.NATIONALID " & vbCrLf, "") &
         " From BBSD_TRANSACTIONS_M@ICBS M LEFT JOIN BBSD_TRANSACTIONS_D@ICBS D ON M.TRSH_NUM = D.TRSH_NUM " &
         If(ShowUnlinkedOnly, CustomerJoinSql("M.TRSH_NUM") & vbCrLf, "") &
-        " WHERE M.GOPM_CODE = 'EFT' AND D.TRSD_CACC_NUM = '" & SafeAccountNumber & "'" &
+        " WHERE M.GOPM_CODE in ('EFT','PSS', 'FO6') AND D.TRSD_CACC_NUM = '" & SafeAccountNumber & "'" &
         " and D.TRSD_BRCH_CODE = '" & SafeBranchCode & "' "
 
         ' Transactions that have since aged out into BBSD_HIST_TRANSACTIONS, for the
@@ -102,12 +102,12 @@ Partial Class LinkPayment
         If(ShowUnlinkedOnly, "       , CTC.NAME, CTC.NATIONALID " & vbCrLf, "") &
         " From BBSD_HIST_TRANSACTIONS@ICBS H " &
         If(ShowUnlinkedOnly, CustomerJoinSql("H.TRSH_NUM") & vbCrLf, "") &
-        " WHERE H.GOPM_CODE = 'EFT' AND H.HTRS_CACC_NUM = '" & SafeAccountNumber & "'" &
+        " WHERE H.GOPM_CODE in( 'EFT','PSS', 'FO6') AND H.HTRS_CACC_NUM = '" & SafeAccountNumber & "'" &
         " and H.HTRS_BRCH_CODE = '" & SafeBranchCode & "' "
 
         Dim DT As DataTable = GetDataTable(EBDB_CS, SQL)
 
-        GridView2.DataSource = DT.DefaultView ' GetSampleTransactions() '
+        GridView2.DataSource = DT.DefaultView 'GetSampleTransactions() '
         GridView2.DataBind()
         ShowEmptyState()
     End Sub
@@ -186,11 +186,11 @@ Partial Class LinkPayment
 
             Dim L As LinkButton
             L = R.FindControl("LinkButton1")
-            L.Attributes.Add("TransationNum", RowData("TRANS NUM"))
-            L.Attributes.Add("Amount", RowData("Amount"))
-            L.Attributes.Add("Date", RowData("Date"))
-            L.Attributes.Add("Comment 1", RowData("Comment 1"))
-            L.Attributes.Add("Comment 2", RowData("Comment 2"))
+            L.Attributes.Add("TransationNum", RowData("TRANS NUM").ToString)
+            L.Attributes.Add("Amount", RowData("Amount").ToString)
+            L.Attributes.Add("Date", RowData("Date").ToString)
+            L.Attributes.Add("Comment 1", RowData("Comment 1").ToString)
+            L.Attributes.Add("Comment 2", RowData("Comment 2").ToString)
 
 
         End If

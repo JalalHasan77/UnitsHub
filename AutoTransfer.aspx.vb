@@ -9,6 +9,8 @@ Partial Class AutoTransfer
     Inherits System.Web.UI.Page
     Private encryNdecry As New EncryDecry
 
+    Dim udf As New GUDF
+
     Private Sub AutoTransfer_Load(sender As Object, e As EventArgs) Handles Me.Load
         If Not Page.IsPostBack Then
             lblPID.Text = Request("NodeID")
@@ -372,7 +374,88 @@ Partial Class AutoTransfer
 
         gvTransactions.DataSource = Result
         gvTransactions.DataBind()
+
+        If Validate_Entries1() Then
+            btnPost.Visible = True
+        End If
     End Sub
+
+    Function Validate_Entries1()
+        Dim llError_Found As Boolean = False
+        For Each r As GridViewRow In gvTransactions.Rows
+            If r.RowType = DataControlRowType.DataRow Then
+                'Dim myFields As String() = Split(r.Attributes("myFields"), "~")
+                'Dim Account As String = myFields(0)
+                'Dim Typ As String = myFields(1)
+                Dim Account As String = GetCellText(r, 0)                 ' Account
+                Dim Typ As String = GetCellText(r, 1)                 ' Type
+                Dim Tra As String = GetCellText(r, 2)                 ' Transaction (D / C)
+                Dim Amt As Decimal = ParseAmount(GetCellText(r, 3))   ' Amount, shown as "1,234.500"
+                Dim Ref As String = GetCellText(r, 4)                 ' Reference
+                Dim Nar As String = GetCellText(r, 5)                 ' Description
+
+                'MsgBox(Account & vbCrLf & "Validate_Account(Account)= " & Validate_Account(Account) & vbCrLf & "Validate_GL(Account) = " & Validate_GL(Account))
+                If Not Validate_Account(Account) AndAlso Not Validate_GL(Account) Then
+                    r.BackColor = Drawing.Color.Red
+                    r.ForeColor = Drawing.Color.White
+                    llError_Found = True
+                End If
+
+
+                'Select Case UCase(Typ)
+                '    Case "GL"
+                '        If Validate_GL(Account) <> "OK" Then
+                '            r.BackColor = Drawing.Color.Red
+                '            r.ForeColor = Drawing.Color.White
+                '            llError_Found = True
+                '        End If
+                '    Case "ACCOUNT", "CUSTOMER", "GOV"
+                '        If Validate_Account(Account) <> "OK" Then
+                '            r.BackColor = Drawing.Color.Red
+                '            r.ForeColor = Drawing.Color.White
+                '            llError_Found = True
+                '        End If
+                '    Case Else
+                '        'r.BackColor = Drawing.Color.Red
+                '        'r.ForeColor = Drawing.Color.White
+                '        llError_Found = True
+                'End Select
+            End If
+        Next
+        Validate_Entries1 = Not llError_Found
+    End Function
+
+    Function Validate_GL(ByVal GL As String) As Boolean
+        Validate_GL = False
+        Dim GL1 As String = Split(GL, "-")(0) + "-48-" + Split(GL, "-")(1)
+        Dim rs As Data.DataRow = udf.getDataRow(udf.ICBS_CS, "Select * from ICBS.BBSD_GL_ACCOUNTS where BRCH_CODE||'-'||'48'||'-'||ACNT_NUM='" + GL1 + "'")
+        If Not IsNothing(rs) Then
+            Validate_GL = True
+        End If
+
+    End Function
+
+
+    Public Function Validate_Account(Account As String) As Boolean
+        Validate_Account = False
+        Dim Account1 As String = Replace(Account, "-", "")
+        If Account1 = "" Then
+            Return ("Invalid account")
+        End If
+        Dim lcSQL = ""
+        lcSQL = lcSQL + "Select * "
+        lcSQL = lcSQL + "FROM BBSD_CUST_ACCOUNTS T1 "
+        'lcSQL = lcSQL + "where substr('000'||BRCH_CODE,-3)||'-'||CACC_NUM='" + Account1 + "'"
+        lcSQL = lcSQL + "where substr('000'||BRCH_CODE,-3) || CACC_NUM='" + Account1 + "'"
+        Dim dr As Data.DataRow = udf.getDataRow(udf.ICBS_CS, lcSQL)
+        If Not IsNothing(dr) Then
+            Validate_Account = True
+        End If
+
+    End Function
+
+
+
 
     ' ------------------------------------------------------------------
     ' Unit status change + history (same logic as MainPage.LinkButton3_Command)

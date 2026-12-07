@@ -1,4 +1,4 @@
-﻿Imports System.Data
+Imports System.Data
 Imports System.DateTime
 Imports System.Drawing
 Imports System.Globalization
@@ -20,6 +20,9 @@ Partial Class ReserveUnit
             lblPRJID.Text = Request("ProjectId")
             lblSTATEID.Text = Request("STATEID")
             lblActionID.Text = Request("ActionId")
+
+            ' Project Customer No, kept in a hidden label so it survives postbacks
+            lblProjCustNo.Text = GetProjectCustomerNo()
 
 
             txtReservationDate.Text = Date.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
@@ -127,13 +130,21 @@ Partial Class ReserveUnit
         ' Accounts of the SELECTED customer (was a hard-coded CPR '770502083', so every
         ' customer was shown that one person's accounts).
         Dim CustomerCPR As String = GetSelectedCustomerCPR().Replace("'", "''")
+        Dim A As String = "Select  BRCH_CODE || '-' || CACC_NUM as ID from BBSD_CUST_ACCOUNTS@ICBS where CACC_S_NAME = '" & CustomerCPR & "' and CUST_ID = '" &
+                        lblProjCustNo.Text.Trim().Replace("'", "''") & "'"
 
         Dim AccountListParameters As New clsListProperties
         With AccountListParameters
-            .ItemsSQL = "Select T3.BRCH_CODE ||'-'|| T3.CACC_NUM  as ID, '' as PropertyRef,T3.CUST_ID from bbsd_physical_persons@ICBS T1 " &
-                " Left Join bbsd_cust_members@ICBS T2 on T1.PHPR_ID=T2.CUSM_ID " &
-                " Left Join BBSD_CUST_ACCOUNTS@ICBS T3 on T2.CUST_ID=T3.CUST_ID WHERE PHPR_NATIONAL_NBR='" & CustomerCPR & "'" &
-                                 "  and T3.actp_type || T3.BRCH_CODE in (Select AccountType || Branch  from UNITSHUB_AccountBranchProjects)"
+            ' "as ID": lnkLinkAccount_Click reads the picked row with row("ID")
+            .ItemsSQL = "Select BRCH_CODE || '-' || CACC_NUM as ID from BBSD_CUST_ACCOUNTS@ICBS where CACC_S_NAME = '" & CustomerCPR & "' and CUST_ID = '" &
+                        lblProjCustNo.Text.Trim().Replace("'", "''") & "'"
+            '.ItemsSQL = "Select T3.BRCH_CODE ||'-'|| T3.CACC_NUM  as ID, '' as PropertyRef,T3.CUST_ID from bbsd_physical_persons@ICBS T1 " &
+            '    " Left Join bbsd_cust_members@ICBS T2 on T1.PHPR_ID=T2.CUSM_ID " &
+            '    " Left Join BBSD_CUST_ACCOUNTS@ICBS T3 on T2.CUST_ID=T3.CUST_ID WHERE PHPR_NATIONAL_NBR='" & CustomerCPR & "'" &
+            '    "  and T3.actp_type || T3.BRCH_CODE in (Select AccountType || Branch  from UNITSHUB_AccountBranchProjects)"
+
+
+
             .CheckedItemsSQL = ""
             .FormTitle = "Select Account"
             .ColumnHideAndShow = "NNN"
@@ -168,6 +179,27 @@ Partial Class ReserveUnit
 
         Return Convert.ToString(DB.RetreiveScalarSTRING(EBDB,
             "SELECT NATIONALID FROM UNITSHUB_CONTACTS WHERE ID = '" & lblCID.Text.Trim().Replace("'", "''") & "'")).Trim()
+    End Function
+
+    ''' <summary>
+    ''' Project Customer No: VALUE_TEXT of attribute DISPLAY_ORDER 004 on the project's
+    ''' root node (NODE_TYPE_ID 000) for this form's project (lblPRJID).
+    ''' "" when the project or the value is missing.
+    ''' </summary>
+    Private Function GetProjectCustomerNo() As String
+        If String.IsNullOrWhiteSpace(lblPRJID.Text) Then Return ""
+
+        Dim SQL As String = ""
+        SQL = SQL + vbCrLf + " SELECT NAV.VALUE_TEXT "
+        SQL = SQL + vbCrLf + " FROM   UNITSHUB_NODES N "
+        SQL = SQL + vbCrLf + " JOIN   UNITSHUB_NODE_ATTRIBUTE_VALUE NAV "
+        SQL = SQL + vbCrLf + "        ON NAV.NODE_ID = N.NODE_ID "
+        SQL = SQL + vbCrLf + " WHERE  N.PROJECT_ID      = '" & lblPRJID.Text.Trim().Replace("'", "''") & "' "
+        SQL = SQL + vbCrLf + "   AND  N.NODE_TYPE_ID    = '000' "
+        SQL = SQL + vbCrLf + "   AND  NAV.DISPLAY_ORDER = '004' "
+        SQL = SQL + vbCrLf + "   AND  ROWNUM = 1 "
+
+        Return Convert.ToString(DB.RetreiveScalarSTRING(EBDB, SQL)).Trim()
     End Function
 
     Private LinkPaymentPopupRegistered As Boolean = False

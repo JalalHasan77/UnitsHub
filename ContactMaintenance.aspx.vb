@@ -42,7 +42,7 @@ Partial Class ContactMaintenance
     Protected Sub Calendar_VisibleMonthChanged(sender As Object, e As MonthChangedEventArgs) _
         Handles calDOB.VisibleMonthChanged, calIssueDate.VisibleMonthChanged, calExpiryDate.VisibleMonthChanged
 
-        Dim cal As Calendar = TryCast(sender, Calendar)
+        Dim cal As System.Web.UI.WebControls.Calendar = TryCast(sender, System.Web.UI.WebControls.Calendar)   ' full name: "Calendar" alone means System.Globalization.Calendar here
         If cal Is Nothing Then Exit Sub
 
         ' The calendar's popup is the Panel it sits in

@@ -476,6 +476,8 @@ html, body, form {
                     <asp:Label ID="lblPRJID" runat="server" Text=""></asp:Label>
                     <asp:Label ID="lblSTATEID" runat="server" Text=""></asp:Label>
                     <asp:Label ID="lblActionID" runat="server" Text=""></asp:Label>
+                    <%-- Project Customer No (CUST_ID of the project's root node, attribute 004) - filled on first load --%>
+                    <asp:Label ID="lblProjCustNo" runat="server" Text=""></asp:Label>
 
                 </div>
 
